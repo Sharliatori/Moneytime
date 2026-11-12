@@ -87,6 +87,11 @@ function parseImport(b) {
     result = { items: [], stats: { rows: 0, open: 0, settled: 0, skipped: 0, total: 0, debits: 0 }, warnings: [err.message] };
   }
   delete result.transactions;
+  // Un relevé bancaire déposé dans un bloc de factures fausserait tout l'échéancier.
+  if (!isTx && (result.suspect || /transaction|relev[eé]|bancaire/i.test(String(b.filename || '')))) {
+    result.blocked = true;
+    result.warnings = ['Ce fichier est un relevé de transactions bancaires, pas une liste de factures. Importez-le dans le bloc « Relevé bancaire ». Les blocs « Factures » attendent l\'export de la liste des factures fournisseurs ou clients.'];
+  }
   return { headers: found.headers, mapping, fields, ...result };
 }
 
@@ -200,7 +205,8 @@ async function handle(req, res) {
     }
     if (route === 'POST /api/import') {
       const body = await readBody(req, 3e7);
-      const { items, stats, balance } = parseImport(body);
+      const { items, stats, balance, blocked } = parseImport(body);
+      if (blocked) throw bad('Ce fichier est un relevé bancaire : importez-le dans le bloc « Relevé bancaire ».');
       if (!stats.rows) throw bad('Aucune ligne reconnue dans ce fichier.');
       leaveDemo(store);
       const meta = { filename: String(body.filename || '').slice(0, 200), at: new Date().toISOString() };
@@ -212,6 +218,14 @@ async function handle(req, res) {
         store.cache[body.kind] = items;
         store.cache.imports = { ...store.cache.imports, [body.kind]: { ...meta, count: stats.open, total: stats.total } };
       }
+      await saveStore(store);
+      return json(res, 200, state(store));
+    }
+    const drop = route.match(/^DELETE \/api\/import\/(payables|receivables|transactions)$/);
+    if (drop && store.cache?.source === 'import') {
+      if (drop[1] === 'transactions') store.suggestions = [];
+      else store.cache[drop[1]] = [];
+      delete store.cache.imports?.[drop[1]];
       await saveStore(store);
       return json(res, 200, state(store));
     }

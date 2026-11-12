@@ -259,8 +259,12 @@ function renderSources(sync) {
     const imp = sync.imports[kind];
     $(`#src-${kind}`).textContent = imp
       ? `${imp.count} facture(s) non soldée(s), ${eur2.format(imp.total)} · ${imp.filename} · importé le ${stamp(imp.at)}`
-      : 'Aucun fichier importé';
+      : `Aucun fichier importé. Attendu : l'export de la liste des factures ${kind === 'payables' ? 'fournisseurs' : 'clients'}.`;
   }
+  for (const kind of ['payables', 'receivables', 'transactions']) {
+    document.querySelector(`[data-drop="${kind}"]`).hidden = !sync.imports[kind];
+  }
+  if (!sync.imports.transactions) $('#src-transactions').textContent = 'Aucun fichier importé. Sert à repérer URSSAF, TVA, impôts, salaires, loyers et emprunts.';
   const tx = sync.imports.transactions;
   if (tx) $('#src-transactions').textContent = `${tx.count} opération(s) du ${dShort.format(date(tx.from))} au ${dShort.format(date(tx.to))} · ${tx.found} charge(s) régulière(s) repérée(s) · ${tx.filename}`;
 }
@@ -344,7 +348,7 @@ function renderPreview(p) {
           <td class="num">${eur2.format(it.remaining)}</td></tr>`,
       )
       .join('')}</tbody></table></div><p class="sub">Aperçu des ${p.sample.length} premières factures retenues.</p>` : ''}`;
-  $('#import-confirm').disabled = !s.rows;
+  $('#import-confirm').disabled = !s.rows || Boolean(p.blocked);
 }
 
 async function preview(mapping) {
@@ -367,6 +371,11 @@ document.addEventListener('change', async (ev) => {
   } else if (input.closest?.('#import-mapping')) {
     await preview(currentMapping());
   }
+});
+
+document.addEventListener('click', (ev) => {
+  const kind = ev.target.dataset?.drop;
+  if (kind) run(() => api('DELETE', `/api/import/${kind}`));
 });
 
 $('#import-cancel').addEventListener('click', () => $('#import-dialog').close());
