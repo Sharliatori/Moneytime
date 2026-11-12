@@ -10,6 +10,7 @@ test('parseAmount : formats français et anglais', () => {
   assert.equal(parseAmount('-389,9'), -389.9);
   assert.equal(parseAmount('(120,00)'), -120);
   assert.equal(parseAmount(42.5), 42.5);
+  assert.equal(parseAmount('\u22129\u202f888,00\u00a0€'), -9888);
   assert.equal(parseAmount('Total'), null);
   assert.equal(parseAmount(''), null);
 });
@@ -19,6 +20,9 @@ test('parseDate : jj/mm/aaaa, ISO et numéro de série Excel', () => {
   assert.equal(parseDate('5-1-26'), '2026-01-05');
   assert.equal(parseDate('2026-12-05T10:00:00Z'), '2026-12-05');
   assert.equal(parseDate(46361), '2026-12-05');
+  assert.equal(parseDate('12 nov. 2026'), '2026-11-12');
+  assert.equal(parseDate('3 février 2026'), '2026-02-03');
+  assert.equal(parseDate('1 août 2026'), '2026-08-01');
   assert.equal(parseDate('n/a'), null);
 });
 
