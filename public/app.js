@@ -3,15 +3,21 @@ const eur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR'
 const eur2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
 const dShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const dMonth = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit', timeZone: 'UTC' });
 const date = (iso) => new Date(`${iso}T00:00:00Z`);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const signed = (n) => (n > 0 ? '+' : '') + eur2.format(n);
+const stamp = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
 
 let state = null;
 let filter = 'all';
+let view = 'all'; // société affichée : identifiant, ou « all »
+try {
+  view = localStorage.getItem('view') || 'all';
+} catch {}
 
 async function api(method, url, body) {
-  const res = await fetch(url, {
+  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}company=${encodeURIComponent(view)}`, {
     method,
     headers: body ? { 'content-type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -30,7 +36,13 @@ function banner(html, error = false) {
 
 async function run(fn) {
   try {
-    state = await fn();
+    const next = await fn();
+    if (!next.forecast) return next;
+    state = next;
+    view = state.current;
+    try {
+      localStorage.setItem('view', view);
+    } catch {}
     render();
   } catch (err) {
     banner(esc(err.message), true);
@@ -40,27 +52,68 @@ async function run(fn) {
 // ---------- Rendu ----------
 
 function render() {
-  const { forecast: f, sync, settings } = state;
-  const when = sync.syncedAt ? new Date(sync.syncedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
-  $('#sync-info').textContent =
-    sync.source === 'pennylane' ? `Données Pennylane · synchronisées le ${when}` : `Données de démonstration · ${when}`;
-  $('#sync-btn').hidden = !sync.tokenConfigured;
-  $('#data-card').hidden = sync.source === 'pennylane';
-  if (sync.source === 'import') $('#sync-info').textContent = 'Données importées depuis vos fichiers';
+  const { forecast: f, settings } = state;
+  const names = state.companies.map((c) => c.name);
+  $('#sync-info').textContent = state.demo
+    ? 'Données de démonstration'
+    : view === 'all' ? (names.length > 1 ? `Vue consolidée · ${names.join(' + ')}` : names[0]) : state.companies.find((c) => c.id === view)?.name || '';
+  $('#sync-btn').hidden = !state.tokenConfigured;
+  const missing = state.missingBalance;
   banner(
-    sync.source === 'demo'
-      ? 'Mode démonstration : les chiffres ci-dessous sont fictifs. Saisissez votre solde bancaire ou importez un export Pennylane pour passer à vos vraies données.'
-      : '',
+    state.demo
+      ? 'Mode démonstration : les chiffres ci-dessous sont fictifs. Importez vos exports Pennylane pour passer à vos vraies données.'
+      : missing.length
+        ? `Solde bancaire non renseigné pour ${missing.map(esc).join(' et ')} : la projection part de 0 € pour ${missing.length > 1 ? 'ces sociétés' : 'cette société'}. Saisissez-le dans « Vos données ».`
+        : '',
   );
-  renderSources(sync);
+  renderTabs();
+  renderCompanies();
   renderTiles(f, settings);
   renderChart(f, settings);
   renderWindows(f);
   renderSchedule(f);
-  renderPlanned();
+  renderHistory();
   renderSuggestions();
+  renderPlanned();
   const form = $('#settings-form');
   if (!form.contains(document.activeElement)) for (const [k, v] of Object.entries(settings)) if (form[k]) form[k].value = v;
+}
+
+function renderTabs() {
+  const cs = state.companies;
+  const tabs = cs.length > 1 ? [{ id: 'all', name: 'Toutes les sociétés' }, ...cs] : [];
+  $('#tabs').innerHTML = tabs.map((c) => `<button class="chip${c.id === view ? ' on' : ''}" data-view="${esc(c.id)}">${esc(c.name)}</button>`).join('');
+}
+
+function renderCompanies() {
+  const cs = state.companies;
+  const sel = $('#planned-form').company;
+  const keep = sel.value;
+  sel.innerHTML = cs.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  sel.value = cs.some((c) => c.id === view) ? view : cs.some((c) => c.id === keep) ? keep : cs[0]?.id || '';
+  $('#planned-company').hidden = cs.length < 2;
+  $('#company-list').innerHTML = cs.map((c) => `<option value="${esc(c.name)}">`).join('');
+  if (!cs.length) {
+    $('#companies').innerHTML = '';
+    return;
+  }
+  const cell = (c, kind) => {
+    const imp = c.imports[kind];
+    if (!imp) return '<span class="sub">—</span>';
+    const what =
+      kind === 'transactions'
+        ? `${imp.count} opérations, du ${dShort.format(date(imp.from))} au ${dShort.format(date(imp.to))}`
+        : `${imp.count} à ${kind === 'payables' ? 'payer' : 'encaisser'}, ${eur0.format(imp.total)}`;
+    return `<span class="ok">✓</span> ${what}<div class="sub">${esc(imp.filename)} · ${stamp(imp.at)} · <button class="btn link" data-drop="${esc(c.id)}/${kind}">Retirer</button></div>`;
+  };
+  $('#companies').innerHTML = `<thead><tr><th>Société</th><th>Solde bancaire actuel</th><th>Relevé bancaire</th><th>Factures fournisseurs</th><th>Factures clients</th></tr></thead><tbody>${cs
+    .map(
+      (c) => `<tr><td><b>${esc(c.name)}</b><div class="sub"><button class="btn link" data-del-company="${esc(c.id)}" data-name="${esc(c.name)}">Supprimer</button></div></td>
+      <td><form class="inline" data-balance="${esc(c.id)}"><input name="amount" type="number" step="0.01" required placeholder="${c.balance ? 'Nouveau solde' : 'À saisir'}" aria-label="Solde bancaire de ${esc(c.name)}"><button class="btn">OK</button></form>
+        <div class="sub">${c.balance ? `${eur2.format(c.balance.amount)} · ${c.balance.asOf ? `relevé au ${dShort.format(date(c.balance.asOf))}` : `saisi le ${stamp(c.balance.at)}`}` : '<span class="status warning">⚠ Non renseigné</span>'}</div></td>
+      <td>${cell(c, 'transactions')}</td><td>${cell(c, 'payables')}</td><td>${cell(c, 'receivables')}</td></tr>`,
+    )
+    .join('')}</tbody>`;
 }
 
 function renderTiles(f, settings) {
@@ -73,7 +126,8 @@ function renderTiles(f, settings) {
   const tiles = [
     ['hero', `Disponible à engager (${h.days} j)`, eur0.format(Math.max(0, h.available)),
       h.available < 0 ? `Manque ${eur0.format(-h.available)} · ${availStatus}` : availStatus],
-    ['', 'Solde bancaire actuel', eur0.format(f.startBalance), `${f.bankAccounts.length} compte${f.bankAccounts.length > 1 ? 's' : ''}`],
+    ['', 'Solde bancaire actuel', eur0.format(f.startBalance),
+      f.bankAccounts.length > 1 ? f.bankAccounts.map((a) => `${esc(a.name)} ${eur0.format(a.balance)}`).join(' · ') : f.bankAccounts.length ? esc(f.bankAccounts[0].name) : 'Non renseigné'],
     ['', 'À payer sous 30 jours', eur0.format(w30.toPay),
       f.overduePayables.count
         ? `<span class="status critical">⚠ dont ${eur0.format(f.overduePayables.total)} en retard (${f.overduePayables.count})</span>`
@@ -148,7 +202,7 @@ function renderChart(f, settings) {
     </g>
     <rect id="hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/>
   </svg>`;
-  $('#chart-sub').textContent = `Du ${dShort.format(date(f.today))} au ${dShort.format(date(f.end))} · factures Pennylane, charges récurrentes et engagements inclus`;
+  $('#chart-sub').textContent = `Du ${dShort.format(date(f.today))} au ${dShort.format(date(f.end))} · factures, charges régulières et engagements inclus`;
 
   const tip = $('#tooltip');
   const svg = el.querySelector('svg');
@@ -194,6 +248,7 @@ function renderWindows(f) {
 }
 
 const KIND = { fournisseur: 'Fournisseur', client: 'Client', recurrent: 'Récurrent', engagement: 'Engagement', ponctuel: 'Prévu' };
+const entityTag = (name) => (name ? ` <span class="tag">${esc(name)}</span>` : '');
 
 function weekStart(iso) {
   const d = date(iso);
@@ -206,7 +261,7 @@ function renderSchedule(f) {
     (e) => filter === 'all' || (filter === 'out' && e.amount < 0) || (filter === 'in' && e.amount > 0) || (filter === 'late' && e.overdue),
   );
   if (!rows.length) {
-    $('#schedule').innerHTML = '<tbody><tr><td class="empty">Aucune échéance pour ce filtre.</td></tr></tbody>';
+    $('#schedule').innerHTML = `<tbody><tr><td class="empty">${f.events.length ? 'Aucune échéance pour ce filtre.' : "Aucune échéance à venir pour l'instant : importez vos factures, ou ajoutez les charges régulières repérées dans vos relevés."}</td></tr></tbody>`;
     return;
   }
   const balanceAt = new Map(f.daily.map((p) => [p.date, p.balance]));
@@ -225,53 +280,73 @@ function renderSchedule(f) {
     const weighted = e.nominal != null && e.nominal !== e.amount ? `<div class="sub">facturé ${eur2.format(e.nominal)}</div>` : '';
     html += `<tr><td class="nowrap">${dShort.format(date(e.date))}</td>
       <td><div>${esc(e.counterparty || e.label)}</div>${e.counterparty && e.label ? `<div class="sub">${esc(e.label)}</div>` : ''}${late}</td>
-      <td><span class="tag">${KIND[e.kind]}</span></td>
+      <td><span class="tag">${KIND[e.kind]}</span>${entityTag(e.entity)}</td>
       <td class="num">${signed(e.amount)}${weighted}</td>
       <td class="num">${eur0.format(balanceAt.get(e.date))}</td></tr>`;
   }
   $('#schedule').innerHTML = html + '</tbody>';
 }
 
+function renderHistory() {
+  const h = state.history;
+  $('#history-card').hidden = !h;
+  if (!h) return;
+  const month = (m) => dMonth.format(date(`${m}-01`));
+  const cellv = (v) => `<td class="num${v < 0 ? '' : ''}">${v ? signed(Math.round(v)).replace(/,00/, '') : '<span class="sub">—</span>'}</td>`;
+  $('#history').innerHTML = `<thead><tr><th>Catégorie</th>${h.months.map((m) => `<th class="num">${month(m)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${h.rows
+    .map((r) => `<tr><td>${esc(r.category)}<div class="sub">${r.count} opération(s)</div></td>${r.totals.map(cellv).join('')}${cellv(r.total)}</tr>`)
+    .join('')}<tr class="total"><td>Solde du mois</td>${h.net.map(cellv).join('')}${cellv(h.net.reduce((a, b) => a + b, 0))}</tr></tbody>`;
+}
+
 const FREQ = { once: 'Ponctuel', weekly: 'Hebdomadaire', monthly: 'Mensuel', quarterly: 'Trimestriel', yearly: 'Annuel' };
+const CADENCE = { weekly: 'Chaque semaine', monthly: 'Chaque mois', quarterly: 'Chaque trimestre', yearly: 'Chaque année' };
+const estimate = (g) =>
+  `${signed(g.type === 'recette' ? g.amount : -g.amount)}<div class="sub">${g.variable ? `variable, de ${eur0.format(g.min)} à ${eur0.format(g.max)}` : 'montant stable'}</div>`;
+
+function suggestionRows(list, withCheck) {
+  return list
+    .map(
+      (g) => `<tr>${withCheck ? `<td class="check"><input type="checkbox" value="${esc(g.ref)}"${g.recommended ? ' checked' : ''} aria-label="Ajouter ${esc(g.label)}"></td>` : ''}
+        <td>${esc(g.label)}${entityTag(g.entity)}<div class="sub">${esc(g.category)}</div></td>
+        <td>${CADENCE[g.frequency]}<div class="sub">${g.frequency === 'weekly' ? '' : `vers le ${g.day} · `}vu ${g.count} fois</div></td>
+        ${withCheck ? `<td class="nowrap">${dShort.format(date(g.nextDate))}</td>` : ''}
+        <td class="num">${estimate(g)}</td></tr>`,
+    )
+    .join('');
+}
+
+function renderSuggestions() {
+  const list = state.suggestions || [];
+  $('#suggestions').innerHTML = list.length
+    ? `<div class="suggest"><h3>Mouvements réguliers repérés dans vos relevés bancaires</h3>
+      <p class="muted">Date et montant estimés d'après les opérations passées. Sont cochés ceux qui n'ont pas de facture par ailleurs (charges sociales et fiscales, salaires, loyers, emprunts, virements, encaissements réguliers).</p>
+      <div class="table-wrap"><table><thead><tr><th></th><th>Tiers</th><th>Cadence</th><th>Prochaine date</th><th class="num">Montant estimé</th></tr></thead>
+      <tbody>${suggestionRows(list, true)}</tbody></table></div>
+      <div class="actions"><span class="muted">Une fois ajoutés, ils entrent dans l'échéancier et le solde projeté.</span><button class="btn primary" id="accept-suggestions">Ajouter la sélection</button></div></div>`
+    : '';
+}
 
 function renderPlanned() {
   const items = state.planned;
   if (!items.length) {
-    $('#planned').innerHTML = '<tbody><tr><td class="empty">Aucune charge récurrente ni engagement saisi.</td></tr></tbody>';
+    $('#planned').innerHTML = '<tbody><tr><td class="empty">Aucune charge récurrente ni engagement pour l\'instant.</td></tr></tbody>';
     return;
   }
   $('#planned').innerHTML = `<thead><tr><th>Libellé</th><th>Fréquence</th><th>À partir du</th><th class="num">Montant</th><th></th></tr></thead><tbody>${items
     .map(
-      (p) => `<tr><td>${esc(p.label)}${p.category ? `<div class="sub">${esc(p.category)}</div>` : ''}</td>
+      (p) => `<tr><td>${esc(p.label)}${entityTag(p.entity)}${p.category ? `<div class="sub">${esc(p.category)}</div>` : ''}</td>
       <td>${FREQ[p.frequency]}${p.committed ? ' <span class="tag">Engagement ferme</span>' : ''}${p.estimated ? ' <span class="tag">Estimation</span>' : ''}</td>
       <td class="nowrap">${dShort.format(date(p.startDate))}${p.endDate ? `<div class="sub">jusqu'au ${dShort.format(date(p.endDate))}</div>` : ''}</td>
       <td class="num">${signed(p.type === 'recette' ? p.amount : -p.amount)}</td>
-      <td class="num"><button class="btn link" data-del="${esc(p.id)}" aria-label="Supprimer ${esc(p.label)}">Supprimer</button></td></tr>`,
+      <td class="num">${state.demo ? '' : `<button class="btn link" data-del="${esc(p.id)}" aria-label="Supprimer ${esc(p.label)}">Supprimer</button>`}</td></tr>`,
     )
     .join('')}</tbody>`;
 }
 
-function renderSources(sync) {
-  const stamp = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  $('#src-balance').textContent = sync.balance ? `${eur2.format(sync.balance.amount)} · saisi le ${stamp(sync.balance.at)}` : 'Non renseigné';
-  if (sync.balance?.asOf) $('#src-balance').textContent = `${eur2.format(sync.balance.amount)} · d'après le relevé au ${dShort.format(date(sync.balance.asOf))}`;
-  for (const kind of ['payables', 'receivables']) {
-    const imp = sync.imports[kind];
-    $(`#src-${kind}`).textContent = imp
-      ? `${imp.count} facture(s) non soldée(s), ${eur2.format(imp.total)} · ${imp.filename} · importé le ${stamp(imp.at)}`
-      : `Aucun fichier importé. Attendu : l'export de la liste des factures ${kind === 'payables' ? 'fournisseurs' : 'clients'}.`;
-  }
-  for (const kind of ['payables', 'receivables', 'transactions']) {
-    document.querySelector(`[data-drop="${kind}"]`).hidden = !sync.imports[kind];
-  }
-  if (!sync.imports.transactions) $('#src-transactions').textContent = 'Aucun fichier importé. Sert à repérer URSSAF, TVA, impôts, salaires, loyers et emprunts.';
-  const tx = sync.imports.transactions;
-  if (tx) $('#src-transactions').textContent = `${tx.count} opération(s) du ${dShort.format(date(tx.from))} au ${dShort.format(date(tx.to))} · ${tx.found} charge(s) régulière(s) repérée(s) · ${tx.filename}`;
-}
-
 // ---------- Import de fichiers ----------
 
-let pending = null; // { kind, filename, data }
+let queue = []; // fichiers en attente de validation
+let pending = null; // { filename, data }
 
 async function toBase64(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -286,48 +361,17 @@ function currentMapping() {
   return mapping;
 }
 
-const CADENCE = { weekly: 'Chaque semaine', monthly: 'Chaque mois', quarterly: 'Chaque trimestre', yearly: 'Chaque année' };
-const estimate = (g) =>
-  `${eur2.format(g.amount)}<div class="sub">${g.variable ? `variable, de ${eur0.format(g.min)} à ${eur0.format(g.max)}` : 'montant stable'}</div>`;
-
-function suggestionRows(list, withCheck) {
-  return list
-    .map(
-      (g) => `<tr>${withCheck ? `<td class="check"><input type="checkbox" value="${esc(g.key)}"${g.recommended ? ' checked' : ''} aria-label="Ajouter ${esc(g.label)}"></td>` : ''}
-        <td>${esc(g.label)}<div class="sub">${esc(g.category)}</div></td>
-        <td>${CADENCE[g.frequency]}<div class="sub">${g.frequency === 'weekly' ? '' : `vers le ${g.day} · `}vu ${g.count} fois</div></td>
-        ${withCheck ? `<td class="nowrap">${dShort.format(date(g.nextDate))}</td>` : ''}
-        <td class="num">${estimate(g)}</td></tr>`,
-    )
-    .join('');
-}
-
-function renderSuggestions() {
-  const list = state.suggestions || [];
-  $('#suggestions').innerHTML = list.length
-    ? `<div class="suggest"><h3>Charges régulières repérées dans votre relevé bancaire</h3>
-      <p class="muted">Date et montant estimés d'après les prélèvements passés. Les charges sans facture (sociales, fiscales, salaires, loyers, emprunts) sont cochées ; les autres sont souvent déjà comptées via une facture fournisseur.</p>
-      <div class="table-wrap"><table><thead><tr><th></th><th>Bénéficiaire</th><th>Cadence</th><th>Prochain prélèvement</th><th class="num">Montant estimé</th></tr></thead>
-      <tbody>${suggestionRows(list, true)}</tbody></table></div>
-      <div class="actions"><span class="muted">Une fois ajoutées, elles entrent dans l'échéancier et le solde projeté.</span><button class="btn primary" id="accept-suggestions">Ajouter la sélection</button></div></div>`
-    : '';
-}
-
-function renderTxPreview(p) {
-  $('#import-title').textContent = 'Import du relevé bancaire';
-  const s = p.stats;
-  $('#import-summary').innerHTML = `<p class="recap"><b>${s.rows}</b> opération(s) lue(s)${s.from ? ` du ${dShort.format(date(s.from))} au ${dShort.format(date(s.to))}` : ''}
-      · <b>${p.found}</b> charge(s) régulière(s) repérée(s)${p.balance ? ` · solde au ${dShort.format(date(p.balance.date))} : <b>${eur2.format(p.balance.amount)}</b>` : ''}</p>
-    ${p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('')}
-    ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Bénéficiaire</th><th>Cadence</th><th class="num">Montant estimé</th></tr></thead><tbody>${suggestionRows(p.sample, false)}</tbody></table></div>
-      <p class="sub">${p.found > p.sample.length ? `Les ${p.sample.length} premières sur ${p.found}. ` : ''}Vous choisirez ensuite lesquelles ajouter.</p>` : ''}`;
-  $('#import-confirm').disabled = !s.rows;
-}
-
-function renderPreview(p) {
-  const isPay = pending.kind === 'payables';
-  $('#import-title').textContent = isPay ? 'Import des factures fournisseurs' : 'Import des factures clients';
+function renderPreview(p, first) {
+  const isTx = p.kind === 'transactions';
+  const isPay = p.kind === 'payables';
+  $('#import-title').textContent = `Import${queue.length ? ` (encore ${queue.length} fichier${queue.length > 1 ? 's' : ''} ensuite)` : ''}`;
   $('#import-file').textContent = pending.filename;
+  $('#import-kind').value = p.kind;
+  if (first) {
+    // Société : celle reconnue dans le nom du fichier, sinon celle affichée, sinon la seule existante.
+    const cs = state.companies;
+    $('#import-company').value = p.company || cs.find((c) => c.id === view)?.name || (cs.length === 1 ? cs[0].name : '');
+  }
   $('#import-mapping').innerHTML = p.fields
     .map(
       (f) => `<label>${esc(f.label)}${f.required ? ' *' : ''}<select name="${f.key}">
@@ -336,89 +380,116 @@ function renderPreview(p) {
       </select></label>`,
     )
     .join('');
-  if (pending.kind === 'transactions') return renderTxPreview(p);
   const s = p.stats;
-  $('#import-summary').innerHTML = `<p class="recap"><b>${s.open}</b> facture(s) non soldée(s) pour <b>${eur2.format(s.total)}</b>
-      · ${s.settled} déjà soldée(s) ignorée(s) · ${s.rows} ligne(s) de facture lue(s)</p>
-    ${p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('')}
-    ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Libellé</th><th>Date</th><th>Échéance</th><th class="num">${isPay ? 'Reste à payer' : 'Reste à encaisser'}</th></tr></thead><tbody>${p.sample
-      .map(
-        (it) => `<tr><td>${esc(it.counterparty) || '—'}</td><td>${esc(it.label)}</td>
-          <td class="nowrap">${it.date ? dShort.format(date(it.date)) : '—'}</td><td class="nowrap">${it.deadline ? dShort.format(date(it.deadline)) : '—'}</td>
-          <td class="num">${eur2.format(it.remaining)}</td></tr>`,
-      )
-      .join('')}</tbody></table></div><p class="sub">Aperçu des ${p.sample.length} premières factures retenues.</p>` : ''}`;
+  const notices = p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('');
+  if (isTx) {
+    $('#import-summary').innerHTML = `<p class="recap"><b>${s.rows}</b> opération(s) lue(s)${s.from ? ` du ${dShort.format(date(s.from))} au ${dShort.format(date(s.to))}` : ''}
+        · <b>${p.found}</b> mouvement(s) régulier(s) repéré(s)${p.balance ? ` · solde au ${dShort.format(date(p.balance.date))} : <b>${eur2.format(p.balance.amount)}</b>` : ''}</p>
+      ${notices}
+      ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Cadence</th><th class="num">Montant estimé</th></tr></thead><tbody>${suggestionRows(p.sample, false)}</tbody></table></div>
+        <p class="sub">${p.found > p.sample.length ? `Les ${p.sample.length} premiers sur ${p.found}. ` : ''}Vous choisirez ensuite lesquels ajouter à l'échéancier.</p>` : ''}`;
+  } else {
+    $('#import-summary').innerHTML = `<p class="recap"><b>${s.open}</b> facture(s) non soldée(s) pour <b>${eur2.format(s.total)}</b>
+        · ${s.settled} déjà soldée(s) ignorée(s) · ${s.rows} ligne(s) de facture lue(s)</p>
+      ${notices}
+      ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Libellé</th><th>Date</th><th>Échéance</th><th class="num">${isPay ? 'Reste à payer' : 'Reste à encaisser'}</th></tr></thead><tbody>${p.sample
+        .map(
+          (it) => `<tr><td>${esc(it.counterparty) || '—'}</td><td>${esc(it.label)}</td>
+            <td class="nowrap">${it.date ? dShort.format(date(it.date)) : '—'}</td><td class="nowrap">${it.deadline ? dShort.format(date(it.deadline)) : '—'}</td>
+            <td class="num">${eur2.format(it.remaining)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div><p class="sub">Aperçu des ${p.sample.length} premières factures retenues.</p>` : ''}`;
+  }
   $('#import-confirm').disabled = !s.rows || Boolean(p.blocked);
 }
 
-async function preview(mapping) {
+async function preview(options = {}, first = false) {
   try {
-    renderPreview(await api('POST', '/api/import/preview', { ...pending, mapping }));
+    renderPreview(await api('POST', '/api/import/preview', { ...pending, ...options }), first);
     if (!$('#import-dialog').open) $('#import-dialog').showModal();
   } catch (err) {
-    $('#import-dialog').close();
-    banner(esc(err.message), true);
+    if ($('#import-dialog').open) $('#import-dialog').close();
+    banner(`${esc(pending.filename)} : ${esc(err.message)}`, true);
+    await nextFile();
   }
 }
 
-document.addEventListener('change', async (ev) => {
-  const input = ev.target;
-  if (input.type === 'file' && input.dataset.kind && input.files[0]) {
-    const file = input.files[0];
-    pending = { kind: input.dataset.kind, filename: file.name, data: await toBase64(file) };
-    input.value = '';
-    await preview();
-  } else if (input.closest?.('#import-mapping')) {
-    await preview(currentMapping());
+async function nextFile() {
+  const file = queue.shift();
+  if (!file) {
+    pending = null;
+    return;
   }
+  pending = { filename: file.name, data: await toBase64(file) };
+  await preview({}, true);
+}
+
+function addFiles(files) {
+  queue.push(...files);
+  if (!pending) nextFile();
+}
+
+$('#file-input').addEventListener('change', (ev) => {
+  addFiles([...ev.target.files]);
+  ev.target.value = '';
+});
+const dropZone = $('#drop');
+for (const type of ['dragenter', 'dragover']) {
+  dropZone.addEventListener(type, (ev) => {
+    ev.preventDefault();
+    dropZone.classList.add('over');
+  });
+}
+for (const type of ['dragleave', 'drop']) dropZone.addEventListener(type, () => dropZone.classList.remove('over'));
+dropZone.addEventListener('drop', (ev) => {
+  ev.preventDefault();
+  addFiles([...ev.dataTransfer.files]);
 });
 
-document.addEventListener('click', (ev) => {
-  const kind = ev.target.dataset?.drop;
-  if (kind) run(() => api('DELETE', `/api/import/${kind}`));
-});
+// Changer le type relance la reconnaissance des colonnes ; changer une colonne garde le type.
+$('#import-kind').addEventListener('change', (ev) => preview({ kind: ev.target.value }));
+$('#import-mapping').addEventListener('change', () => preview({ kind: $('#import-kind').value, mapping: currentMapping() }));
 
-$('#import-cancel').addEventListener('click', () => $('#import-dialog').close());
+$('#import-cancel').addEventListener('click', async () => {
+  $('#import-dialog').close();
+  await nextFile();
+});
 
 $('#import-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const body = { ...pending, mapping: currentMapping() };
+  const body = { ...pending, kind: $('#import-kind').value, mapping: currentMapping(), company: $('#import-company').value };
   $('#import-dialog').close();
   await run(() => api('POST', '/api/import', body));
-});
-
-$('#balance-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  await run(() => api('PUT', '/api/balance', { amount: ev.target.amount.value }));
-  ev.target.reset();
-});
-
-$('#suggestions').addEventListener('click', (ev) => {
-  if (ev.target.id !== 'accept-suggestions') return;
-  const keys = [...$('#suggestions').querySelectorAll('input:checked')].map((i) => i.value);
-  if (keys.length) run(() => api('POST', '/api/suggestions/accept', { keys }));
-});
-
-$('#is-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const total = Number(ev.target.amount.value);
-  if (total < 3000) {
-    $('#is-msg').textContent = "IS inférieur à 3 000 € : pas d'acompte, le solde est payé en une fois après la clôture.";
-    return;
-  }
-  // Prochaine échéance parmi les 15 mars / juin / septembre / décembre
-  const now = new Date();
-  let y = now.getUTCFullYear();
-  let m = [3, 6, 9, 12].find((q) => Date.UTC(y, q - 1, 15) >= Date.UTC(y, now.getUTCMonth(), now.getUTCDate()));
-  if (!m) { m = 3; y++; }
-  const startDate = `${y}-${String(m).padStart(2, '0')}-15`;
-  const amount = Math.round(total / 4);
-  await run(() => api('POST', '/api/planned', { label: "Acompte d'IS (estimation)", category: 'Impôts et taxes', type: 'depense', amount, frequency: 'quarterly', startDate }));
-  $('#is-msg').textContent = `Acomptes de ${eur0.format(amount)} ajoutés, le prochain le ${dShort.format(date(startDate))}.`;
-  ev.target.reset();
+  await nextFile();
 });
 
 // ---------- Événements ----------
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (t.dataset.view) {
+    view = t.dataset.view;
+    run(() => api('GET', '/api/state'));
+  } else if (t.dataset.drop) {
+    run(() => api('DELETE', `/api/import/${t.dataset.drop}`));
+  } else if (t.dataset.delCompany) {
+    if (confirm(`Supprimer la société « ${t.dataset.name} » et toutes ses données dans l'application ?`)) {
+      run(() => api('DELETE', `/api/company/${t.dataset.delCompany}`));
+    }
+  } else if (t.dataset.del) {
+    run(() => api('DELETE', `/api/planned/${t.dataset.del}`));
+  } else if (t.id === 'accept-suggestions') {
+    const refs = [...$('#suggestions').querySelectorAll('input:checked')].map((i) => i.value);
+    if (refs.length) run(() => api('POST', '/api/suggestions/accept', { refs }));
+  }
+});
+
+document.addEventListener('submit', (ev) => {
+  const company = ev.target.dataset.balance;
+  if (!company) return;
+  ev.preventDefault();
+  run(() => api('PUT', '/api/balance', { company, amount: ev.target.amount.value }));
+});
 
 $('#sync-btn').addEventListener('click', async (ev) => {
   ev.target.disabled = true;
@@ -441,11 +512,28 @@ $('#planned-form').addEventListener('submit', async (ev) => {
   body.committed = form.committed.checked;
   await run(() => api('POST', '/api/planned', body));
   form.reset();
+  renderCompanies();
 });
 
-$('#planned').addEventListener('click', (ev) => {
-  const id = ev.target.dataset.del;
-  if (id) run(() => api('DELETE', `/api/planned/${id}`));
+$('#is-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const total = Number(ev.target.amount.value);
+  if (total < 3000) {
+    $('#is-msg').textContent = "IS inférieur à 3 000 € : pas d'acompte, le solde est payé en une fois après la clôture.";
+    return;
+  }
+  // Prochaine échéance parmi les 15 mars / juin / septembre / décembre
+  const now = new Date();
+  let y = now.getUTCFullYear();
+  let m = [3, 6, 9, 12].find((q) => Date.UTC(y, q - 1, 15) >= Date.UTC(y, now.getUTCMonth(), now.getUTCDate()));
+  if (!m) { m = 3; y++; }
+  const startDate = `${y}-${String(m).padStart(2, '0')}-15`;
+  const amount = Math.round(total / 4);
+  const company = $('#planned-form').company.value;
+  await run(() => api('POST', '/api/planned', { company, label: "Acompte d'IS (estimation)", category: 'Impôts et taxes', type: 'depense', amount, frequency: 'quarterly', startDate }));
+  const name = state.companies.find((c) => c.id === company)?.name;
+  $('#is-msg').textContent = `Acomptes de ${eur0.format(amount)} ajoutés${name ? ` pour ${name}` : ''}, le prochain le ${dShort.format(date(startDate))}.`;
+  ev.target.reset();
 });
 
 $('#settings-form').addEventListener('submit', (ev) => {

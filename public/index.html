@@ -17,37 +17,20 @@
 
 <div id="banner" class="banner" hidden></div>
 
+<nav class="tabs" id="tabs" aria-label="Société affichée"></nav>
+
 <main>
   <section class="card" id="data-card">
     <div class="card-head">
       <h2>Vos données</h2>
-      <p class="muted">Exportez depuis Pennylane la liste de vos factures (Excel ou CSV) et déposez-la ici. Réimportez un fichier à jour aussi souvent que nécessaire : il remplace le précédent.</p>
+      <p class="muted">Déposez ici vos exports Pennylane, tels quels et pour toutes vos sociétés : l'application reconnaît la société et le type de fichier (transactions bancaires, factures fournisseurs, factures clients), puis trie les mouvements.</p>
     </div>
-    <div class="sources">
-      <div class="source">
-        <h3>Solde bancaire actuel</h3>
-        <p class="muted" id="src-balance">Non renseigné</p>
-        <form id="balance-form" class="inline">
-          <input name="amount" type="number" step="0.01" required placeholder="Montant en €" aria-label="Solde bancaire actuel en euros">
-          <button class="btn" type="submit">Mettre à jour</button>
-        </form>
-      </div>
-      <div class="source">
-        <h3>Factures fournisseurs</h3>
-        <p class="muted" id="src-payables">Aucun fichier importé</p>
-        <div class="row-actions"><label class="btn file">Importer un fichier<input type="file" data-kind="payables" accept=".csv,.xlsx,.txt"></label><button class="btn link" type="button" data-drop="payables" hidden>Retirer</button></div>
-      </div>
-      <div class="source">
-        <h3>Factures clients</h3>
-        <p class="muted" id="src-receivables">Aucun fichier importé</p>
-        <div class="row-actions"><label class="btn file">Importer un fichier<input type="file" data-kind="receivables" accept=".csv,.xlsx,.txt"></label><button class="btn link" type="button" data-drop="receivables" hidden>Retirer</button></div>
-      </div>
-      <div class="source">
-        <h3>Relevé bancaire</h3>
-        <p class="muted" id="src-transactions">Aucun fichier importé. Sert à repérer URSSAF, TVA, impôts, salaires, loyers et emprunts.</p>
-        <div class="row-actions"><label class="btn file">Importer un fichier<input type="file" data-kind="transactions" accept=".csv,.xlsx,.txt"></label><button class="btn link" type="button" data-drop="transactions" hidden>Retirer</button></div>
-      </div>
-    </div>
+    <label class="drop" id="drop">
+      <input type="file" id="file-input" multiple accept=".csv,.xlsx,.txt">
+      <b>Importer des fichiers</b>
+      <span class="muted">ou glissez-les ici · Excel (.xlsx) ou CSV · plusieurs fichiers à la fois</span>
+    </label>
+    <div class="table-wrap"><table id="companies"></table></div>
   </section>
 
   <section class="tiles" id="tiles"></section>
@@ -83,6 +66,14 @@
     <div class="table-wrap"><table id="schedule"></table></div>
   </section>
 
+  <section class="card" id="history-card" hidden>
+    <div class="card-head">
+      <h2>Mouvements passés par catégorie</h2>
+      <p class="muted">Les opérations de vos relevés, triées automatiquement d'après leur libellé.</p>
+    </div>
+    <div class="table-wrap"><table id="history"></table></div>
+  </section>
+
   <section class="card">
     <div class="card-head">
       <h2>Charges récurrentes et engagements</h2>
@@ -100,6 +91,7 @@
     </details>
     <h3 class="sep">Ajouter une charge à la main</h3>
     <form id="planned-form" class="form">
+      <label id="planned-company">Société<select name="company"></select></label>
       <label>Libellé<input name="label" required maxlength="120" placeholder="Salaires nets"></label>
       <label>Catégorie<input name="category" maxlength="60" placeholder="Paie"></label>
       <label>Sens<select name="type"><option value="depense">Dépense</option><option value="recette">Recette</option></select></label>
@@ -132,7 +124,15 @@
   <form method="dialog" id="import-form">
     <h2 id="import-title">Import</h2>
     <p class="muted" id="import-file"></p>
-    <p class="muted">Vérifiez que chaque information correspond à la bonne colonne de votre fichier.</p>
+    <div class="form">
+      <label>Société<input name="company" id="import-company" required maxlength="60" list="company-list" placeholder="Nom de la société"><datalist id="company-list"></datalist></label>
+      <label>Type de fichier<select id="import-kind">
+        <option value="transactions">Relevé bancaire (transactions)</option>
+        <option value="payables">Factures fournisseurs</option>
+        <option value="receivables">Factures clients</option>
+      </select></label>
+    </div>
+    <p class="muted">Colonnes reconnues dans le fichier (à corriger si besoin) :</p>
     <div class="form" id="import-mapping"></div>
     <div id="import-summary"></div>
     <div class="actions">

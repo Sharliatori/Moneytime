@@ -32,22 +32,30 @@ Puis ouvrir http://localhost:3000. Sans jeton, l'application affiche des donnée
 
 ### Par import de fichiers (toutes formules Pennylane)
 
-Dans la carte « Vos données » en haut de l'écran :
+Une seule zone de dépôt, en haut de l'écran : déposez-y vos exports Pennylane tels quels,
+pour toutes vos sociétés et plusieurs à la fois. Pour chaque fichier, l'application reconnaît :
 
-1. **Solde bancaire actuel** : saisir le solde du jour.
-2. **Factures fournisseurs** : exporter la liste depuis Pennylane (Excel ou CSV) et l'importer.
-3. **Factures clients** : même chose.
+- **la société**, d'après le nom du fichier (`PENNYLANE_MA_SOCIETE_Transactions_bancaires.xlsx`) ;
+- **le type** : relevé de transactions bancaires, factures fournisseurs ou factures clients ;
+- **les colonnes** (date, libellé, montant, tiers, échéance, reste à payer…).
 
-L'application repère les colonnes (tiers, date, échéance, montant TTC, reste à payer,
-statut) et affiche un aperçu à valider ; les colonnes se corrigent à la main si besoin.
-Les factures déjà payées sont ignorées. Un nouvel import remplace le précédent.
+Un écran de validation montre ce qui a été compris ; tout y est corrigeable. Un nouvel
+import du même type pour la même société remplace le précédent.
 
-4. **Relevé bancaire** : exporter les transactions bancaires (6 à 12 mois, davantage pour
-   capter les échéances trimestrielles et annuelles) et les importer. L'application repère
-   les prélèvements qui reviennent (URSSAF, TVA, impôts, salaires, loyers, emprunts) et
-   estime pour chacun la prochaine date et le montant (moyenne des trois derniers).
-   Vous choisissez ensuite lesquels ajouter à l'échéancier. Si le fichier contient une
-   colonne de solde, le solde bancaire est mis à jour automatiquement.
+À partir des **transactions bancaires**, l'application :
+
+- trie chaque mouvement par catégorie (charges sociales, impôts, salaires, loyer…) et
+  affiche le total par mois ;
+- repère les mouvements qui reviennent (URSSAF, TVA, impôts, salaires, loyers, emprunts,
+  encaissements réguliers, flux entre vos sociétés) et estime la prochaine date et le
+  montant (moyenne des trois derniers). Vous choisissez lesquels ajouter à l'échéancier.
+
+Exportez 6 à 12 mois d'historique, davantage pour capter les échéances trimestrielles et annuelles.
+
+Le **solde bancaire** de chaque société se saisit dans le tableau « Vos données » (il est
+repris automatiquement si le relevé contient une colonne de solde).
+
+Plusieurs sociétés : un onglet par société, plus une vue consolidée.
 
 Les acomptes d'impôt sur les sociétés peuvent aussi être estimés à partir de l'IS du
 dernier exercice (rubrique « Charges récurrentes et engagements »).
@@ -73,7 +81,8 @@ Formats acceptés : `.xlsx` et `.csv`. Les fichiers restent sur votre machine.
   automatiquement de Pennylane : elles sont à saisir comme charges récurrentes.
 - Le connecteur API n'a pas encore été testé sur un compte réel.
 - L'import a été testé sur des fichiers d'exemple, pas encore sur un véritable export Pennylane.
-- En mode import, le solde bancaire n'est mis à jour que par l'import d'un relevé contenant une colonne de solde ; sinon, le ressaisir.
+- Le solde bancaire n'est mis à jour que par l'import d'un relevé contenant une colonne de solde ; sinon, le ressaisir.
+- Le tri par catégorie repose sur des mots-clés du libellé ; ce qui n'est pas reconnu va dans « Autres dépenses ».
 - Les montants des charges variables (TVA, URSSAF) sont des estimations fondées sur l'historique, pas un calcul fiscal.
 
 ## Code

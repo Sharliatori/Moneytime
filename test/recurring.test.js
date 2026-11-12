@@ -8,6 +8,8 @@ test('payeeKey : retire références, dates et mots génériques', () => {
   assert.equal(payeeKey('PRLV SEPA URSSAF RHONE ALPES REF 112026 FR76ZZZ123'), 'URSSAF RHONE ALPES');
   assert.equal(payeeKey('Prélèvement DGFIP impôt TVA 102026'), 'DGFIP IMPOT TVA');
   assert.equal(payeeKey('VIR SEPA SALAIRE NOVEMBRE DUPONT'), 'SALAIRE DUPONT');
+  // Même client, numéros de facture différents
+  assert.equal(payeeKey('F2026107 CLIENT SAS'), payeeKey('F2026096 CLIENT SAS'));
 });
 
 const tx = (date, label, amount) => ({ date, label, counterparty: '', amount });
@@ -26,8 +28,12 @@ test('détecte cadence, jour, montant estimé et prochaine échéance', () => {
   list.push(tx('2026-01-10', 'PRLV ANCIEN ABONNEMENT', -50), tx('2026-02-10', 'PRLV ANCIEN ABONNEMENT', -50), tx('2026-03-10', 'PRLV ANCIEN ABONNEMENT', -50));
 
   const found = detectRecurring(list);
-  assert.deepEqual(found.map((f) => f.key), ['URSSAF', 'SCI DUPARC LOYER', 'DGFIP IS ACOMPTE']);
-  const [urssaf, loyer, is] = found;
+  assert.deepEqual(found.map((f) => f.key), ['URSSAF', 'SCI DUPARC LOYER', 'DGFIP IS ACOMPTE', '+CLIENT ABC']);
+  const [urssaf, loyer, is, client] = found;
+  assert.equal(client.type, 'recette');
+  assert.equal(client.amount, 5000);
+  assert.equal(client.recommended, true);
+  assert.equal(detectRecurring(list, { hasReceivables: true }).at(-1).recommended, false);
   assert.equal(urssaf.frequency, 'monthly');
   assert.equal(urssaf.amount, 9900); // moyenne des 3 derniers : 9800, 9900, 10000
   assert.equal(urssaf.variable, false);
@@ -44,4 +50,17 @@ test('relevé avec colonnes débit / crédit et solde, trié du plus récent au 
   const r = convertTransactions(rows, d.headerIndex, d.mapping);
   assert.deepEqual(r.transactions.map((t) => t.amount), [-900, 2000]);
   assert.deepEqual(r.balance, { amount: 4100, date: '2026-11-20' });
+});
+
+test('detectKind et guessCompany : type de fichier et société', async () => {
+  const { detectKind, guessCompany } = await import('../lib/importer.js');
+  const tx = readCsv(Buffer.from('Statut;Date;Libellé;Montant;Tiers\nJustifiée;12 nov. 2026;URSSAF;-10,00 €;\n'));
+  const inv = readCsv(Buffer.from("Fournisseur;Date;Date d'échéance;Montant TTC\nOVH;01/11/2026;01/12/2026;10\n"));
+  const cli = readCsv(Buffer.from("Client;Date;Date d'échéance;Montant TTC\nABC;01/11/2026;01/12/2026;10\n"));
+  assert.equal(detectKind(tx, 'export.csv'), 'transactions');
+  assert.equal(detectKind(inv, 'export.csv'), 'payables');
+  assert.equal(detectKind(cli, 'export.csv'), 'receivables');
+  assert.equal(detectKind(inv, 'PENNYLANE_ACME_Transactions_bancaires.xlsx'), 'transactions');
+  assert.equal(guessCompany('PENNYLANE_ACME_HOLDING_Transactions_bancaires (1).xlsx'), 'Acme Holding');
+  assert.equal(guessCompany('factures.csv'), '');
 });
