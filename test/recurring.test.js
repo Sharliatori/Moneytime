@@ -28,7 +28,7 @@ test('détecte cadence, jour, montant estimé et prochaine échéance', () => {
   list.push(tx('2026-01-10', 'PRLV ANCIEN ABONNEMENT', -50), tx('2026-02-10', 'PRLV ANCIEN ABONNEMENT', -50), tx('2026-03-10', 'PRLV ANCIEN ABONNEMENT', -50));
 
   const found = detectRecurring(list);
-  assert.deepEqual(found.map((f) => f.key), ['URSSAF', 'SCI DUPARC LOYER', 'DGFIP IS ACOMPTE', '+CLIENT ABC']);
+  assert.deepEqual(found.map((f) => f.key), ['URSSAF', 'SCI DUPARC LOYER', 'IMPOT SUR LES SOCIETES', '+CLIENT ABC']);
   const [urssaf, loyer, is, client] = found;
   assert.equal(client.type, 'recette');
   assert.equal(client.amount, 5000);
@@ -63,4 +63,39 @@ test('detectKind et guessCompany : type de fichier et société', async () => {
   assert.equal(detectKind(inv, 'PENNYLANE_ACME_Transactions_bancaires.xlsx'), 'transactions');
   assert.equal(guessCompany('PENNYLANE_ACME_HOLDING_Transactions_bancaires (1).xlsx'), 'Acme Holding');
   assert.equal(guessCompany('factures.csv'), '');
+});
+
+test('format Pennylane réel : rejets ignorés, TVA et URSSAF nommées, flux intra-groupe regroupés', () => {
+  const rows = [
+    ['Date', 'Mois', 'Compte Bancaire', 'Libellé', 'Montant', 'Tiers', 'Justifié', 'Commentaires', 'État', 'Type', 'Suivi de trésorerie'],
+    [46288, 9, 'Compte', 'DIRECTION GENERALE DES FINANCES PUBLIQUES - TVA1-092026-3310CA3', -2833, '', 'Non', '', 'Transaction rejetée', 'Prélèvement', ''],
+    [46293, 9, 'Compte', 'SIE PARIS - 103561809 CA3 082026', -2833, '', 'Oui', '', 'Transaction finalisée', 'Virement', ''],
+    [46316, 10, 'Compte', 'DIRECTION GENERALE DES FINANCES PUBLIQUES - TVA1-102026-3310CA3', -1484, '', 'Oui', '', 'Transaction finalisée', 'Prélèvement', ''],
+    [46331, 11, 'Compte', "URSSAF D'ILE DE FRANCE - UR 1170 4ETR26", -9888, '', 'Non', '', 'Transaction rejetée', 'Prélèvement', ''],
+    [46336, 11, 'Compte', 'URSSAF Ile-de-France - 99S1202630', -9888, '', 'Non', '', 'Transaction finalisée', 'Virement', ''],
+    [46255, 8, 'Compte', 'ACME AI - Virement pour Holding', 9000, 'ACME AI', 'Oui', '', 'Transaction finalisée', 'Virement', ''],
+    [46286, 9, 'Compte', 'ACME AI - F-2026-08-5 - HOLDING', 9000, 'ACME AI', 'Oui', '', 'Transaction finalisée', 'Virement', ''],
+    [46312, 10, 'Compte', 'F2026096 HOLDING ACME AI', 9000, '', 'Oui', '', 'Transaction finalisée', 'Virement', ''],
+    [46300, 10, 'Compte', 'GOCARDLESS - OUTIL', -8.4, 'Outil', 'Oui', '', 'Transaction finalisée', 'Prélèvement', 'Finance & compta'],
+  ];
+  const d = detectTransactions(rows);
+  assert.deepEqual(d.mapping, { category: 10, state: 8, amount: 4, date: 0, label: 3, counterparty: 5 });
+  const r = convertTransactions(rows, d.headerIndex, d.mapping);
+  assert.equal(r.stats.rejected, 2);
+  assert.equal(r.transactions.length, 7);
+  assert.equal(r.transactions.at(-1).category, 'Finance & compta');
+
+  const found = detectRecurring(r.transactions, { group: ['Acme AI'] });
+  const tva = found.find((f) => f.label === 'TVA');
+  assert.equal(tva.frequency, 'monthly');
+  assert.equal(tva.amount, 2158.5);
+  assert.equal(tva.recommended, true);
+  const urssaf = found.find((f) => f.label === 'URSSAF');
+  assert.equal(urssaf.guess, true); // vue une seule fois : proposée, non cochée
+  assert.equal(urssaf.frequency, 'monthly'); // sans indice de trimestre dans le libellé
+  assert.equal(urssaf.recommended, false);
+  const intra = found.find((f) => f.type === 'recette');
+  assert.equal(intra.label, 'Acme AI');
+  assert.equal(intra.count, 3);
+  assert.equal(intra.category, 'Flux intra-groupe (Acme AI)');
 });

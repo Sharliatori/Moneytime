@@ -102,7 +102,7 @@ function renderCompanies() {
     if (!imp) return '<span class="sub">—</span>';
     const what =
       kind === 'transactions'
-        ? `${imp.count} opérations, du ${dShort.format(date(imp.from))} au ${dShort.format(date(imp.to))}`
+        ? `${imp.count} opérations, du ${dShort.format(date(imp.from))} au ${dShort.format(date(imp.to))}${imp.rejected ? ` · ${imp.rejected} rejetée(s) ignorée(s)` : ''}`
         : `${imp.count} à ${kind === 'payables' ? 'payer' : 'encaisser'}, ${eur0.format(imp.total)}`;
     return `<span class="ok">✓</span> ${what}<div class="sub">${esc(imp.filename)} · ${stamp(imp.at)} · <button class="btn link" data-drop="${esc(c.id)}/${kind}">Retirer</button></div>`;
   };
@@ -308,7 +308,7 @@ function suggestionRows(list, withCheck) {
     .map(
       (g) => `<tr>${withCheck ? `<td class="check"><input type="checkbox" value="${esc(g.ref)}"${g.recommended ? ' checked' : ''} aria-label="Ajouter ${esc(g.label)}"></td>` : ''}
         <td>${esc(g.label)}${entityTag(g.entity)}<div class="sub">${esc(g.category)}</div></td>
-        <td>${CADENCE[g.frequency]}<div class="sub">${g.frequency === 'weekly' ? '' : `vers le ${g.day} · `}vu ${g.count} fois</div></td>
+        <td>${CADENCE[g.frequency]}<div class="sub">${g.frequency === 'weekly' ? '' : `vers le ${g.day} · `}vu ${g.count} fois${g.guess ? ' · <span class="status warning">cadence supposée</span>' : ''}</div></td>
         ${withCheck ? `<td class="nowrap">${dShort.format(date(g.nextDate))}</td>` : ''}
         <td class="num">${estimate(g)}</td></tr>`,
     )
@@ -383,7 +383,7 @@ function renderPreview(p, first) {
   const s = p.stats;
   const notices = p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('');
   if (isTx) {
-    $('#import-summary').innerHTML = `<p class="recap"><b>${s.rows}</b> opération(s) lue(s)${s.from ? ` du ${dShort.format(date(s.from))} au ${dShort.format(date(s.to))}` : ''}
+    $('#import-summary').innerHTML = `<p class="recap"><b>${s.rows}</b> opération(s) lue(s)${s.rejected ? `, ${s.rejected} rejetée(s) ignorée(s)` : ''}${s.from ? ` du ${dShort.format(date(s.from))} au ${dShort.format(date(s.to))}` : ''}
         · <b>${p.found}</b> mouvement(s) régulier(s) repéré(s)${p.balance ? ` · solde au ${dShort.format(date(p.balance.date))} : <b>${eur2.format(p.balance.amount)}</b>` : ''}</p>
       ${notices}
       ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Cadence</th><th class="num">Montant estimé</th></tr></thead><tbody>${suggestionRows(p.sample, false)}</tbody></table></div>
@@ -457,7 +457,7 @@ $('#import-cancel').addEventListener('click', async () => {
 
 $('#import-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const body = { ...pending, kind: $('#import-kind').value, mapping: currentMapping(), company: $('#import-company').value };
+  const body = { ...pending, kind: $('#import-kind').value, mapping: currentMapping(), company: $('#import-company').value.trim() };
   $('#import-dialog').close();
   await run(() => api('POST', '/api/import', body));
   await nextFile();

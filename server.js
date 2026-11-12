@@ -80,11 +80,15 @@ async function sync(store) {
 
 // ---------- Vue ----------
 
-/** Un mouvement régulier vers ou depuis une autre société du groupe n'a pas de facture importée : on le signale. */
-function withGroup(store, c, sug) {
-  const text = ` ${slug(sug.label)} `;
-  const other = store.companies.find((o) => o.id !== c.id && text.includes(` ${slug(o.name)} `));
-  return other ? { ...sug, category: `Flux intra-groupe (${other.name})`, recommended: true } : sug;
+/** Recalcule les mouvements réguliers de chaque société (le groupe peut avoir changé). */
+function refresh(store) {
+  for (const c of store.companies) {
+    c.suggestions = detectRecurring(
+      (c.transactions || []).map((t) => ({ date: t.d, label: t.l, counterparty: t.t || '', amount: t.a })),
+      { hasReceivables: c.receivables.length > 0, group: store.companies.filter((o) => o.id !== c.id).map((o) => o.name) },
+    );
+    if (c.imports.transactions) c.imports.transactions.found = c.suggestions.length;
+  }
 }
 
 /** Dépenses et encaissements par catégorie sur les 6 derniers mois connus. */
@@ -92,7 +96,7 @@ function history(companies, all) {
   // Les mouvements entre sociétés du groupe sont isolés dans leur propre ligne.
   const txs = companies.flatMap((c) => {
     const others = all.filter((o) => o.id !== c.id).map((o) => ` ${slug(o.name)} `);
-    return (c.transactions || []).map((t) => (others.some((o) => ` ${slug(t.l)} `.includes(o)) ? { ...t, c: 'Flux intra-groupe' } : t));
+    return (c.transactions || []).map((t) => (others.some((o) => ` ${slug(`${t.t || ''} ${t.l}`)} `.includes(o)) ? { ...t, c: 'Flux intra-groupe' } : t));
   });
   if (!txs.length) return null;
   const latest = txs.reduce((m, t) => (t.d > m ? t.d : m), txs[0].d).slice(0, 7);
@@ -138,7 +142,6 @@ function state(store, view) {
     const known = new Set(c.planned.map((p) => p.key).filter(Boolean));
     return (c.suggestions || [])
       .filter((sug) => !known.has(sug.key))
-      .map((sug) => withGroup(store, c, sug))
       .map((sug) => ({ ...tag(c)(sug), ref: `${c.id}|${sug.key}`, nextDate: occurrences(sug, from, addDays(from, 800))[0] || sug.startDate }));
   });
 
@@ -278,7 +281,8 @@ async function handle(req, res) {
     if (route === 'POST /api/import/preview') {
       const body = await readBody(req, 3e7);
       const { items, transactions, ...preview } = parseImport(body);
-      const list = preview.kind === 'transactions' ? detectRecurring(transactions) : items;
+      const group = store.companies.map((o) => o.name).filter((n) => slug(n) !== slug(body.company || preview.company));
+      const list = preview.kind === 'transactions' ? detectRecurring(transactions, { group }) : items;
       return json(res, 200, { ...preview, found: list.length, sample: list.slice(0, preview.kind === 'transactions' ? 8 : 5) });
     }
     if (route === 'POST /api/import') {
@@ -290,15 +294,16 @@ async function handle(req, res) {
       const meta = { filename: String(body.filename || '').slice(0, 200), at: new Date().toISOString() };
       if (kind === 'transactions') {
         c.transactions = transactions.slice(0, 50000).map((t) => ({
-          d: t.date, l: `${t.counterparty} ${t.label}`.trim().slice(0, 120), a: t.amount, c: categorize(`${t.counterparty} ${t.label}`, t.amount).category,
+          d: t.date, l: t.label.slice(0, 120), t: t.counterparty.slice(0, 60), a: t.amount,
+          c: categorize(`${t.counterparty} ${t.label}`, t.amount, t.category).category,
         }));
-        c.suggestions = detectRecurring(transactions, { hasReceivables: c.receivables.length > 0 });
         if (balance) c.balance = { amount: balance.amount, at: meta.at, asOf: balance.date };
-        c.imports.transactions = { ...meta, count: stats.rows, from: stats.from, to: stats.to, found: c.suggestions.length };
+        c.imports.transactions = { ...meta, count: stats.rows, rejected: stats.rejected, from: stats.from, to: stats.to };
       } else {
         c[kind] = items;
         c.imports[kind] = { ...meta, count: stats.open, total: stats.total };
       }
+      refresh(store);
       return done({ view: c.id });
     }
     const drop = route.match(/^DELETE \/api\/import\/([\w-]+)\/(payables|receivables|transactions)$/);
@@ -307,11 +312,13 @@ async function handle(req, res) {
       if (drop[2] === 'transactions') Object.assign(c, { transactions: [], suggestions: [] });
       else c[drop[2]] = [];
       delete c.imports[drop[2]];
+      refresh(store);
       return done();
     }
     const delCompany = route.match(/^DELETE \/api\/company\/([\w-]+)$/);
     if (delCompany) {
       store.companies = store.companies.filter((c) => c.id !== delCompany[1]);
+      refresh(store);
       return done({ view: 'all' });
     }
     if (route === 'PUT /api/balance') {
@@ -325,8 +332,7 @@ async function handle(req, res) {
       for (const ref of (await readBody(req)).refs || []) {
         const [cid, ...rest] = String(ref).split('|');
         const c = findCompany(store, cid);
-        const raw = c?.suggestions.find((x) => x.key === rest.join('|'));
-        const sug = raw && withGroup(store, c, raw);
+        const sug = c?.suggestions.find((x) => x.key === rest.join('|'));
         if (!sug || c.planned.some((p) => p.key === sug.key)) continue;
         c.planned.push({
           id: randomUUID(), key: sug.key, label: sug.label, category: sug.category, type: sug.type || 'depense', amount: sug.amount,
