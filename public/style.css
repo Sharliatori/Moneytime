@@ -118,3 +118,11 @@ dialog form { display: grid; gap: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }
 .notice { border-left: 3px solid var(--warning); padding: 4px 10px; font-size: 13.5px; color: var(--text-2); margin: 6px 0; }
 .recap { font-size: 14px; }
+
+.helper { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+.helper summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.helper form { margin: 10px 0 4px; max-width: 460px; }
+.sep { margin: 4px 0 10px; }
+.suggest { border: 1px solid var(--series); border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+.suggest .actions { margin-top: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+td.check { width: 1%; }

@@ -42,6 +42,16 @@ L'application repère les colonnes (tiers, date, échéance, montant TTC, reste 
 statut) et affiche un aperçu à valider ; les colonnes se corrigent à la main si besoin.
 Les factures déjà payées sont ignorées. Un nouvel import remplace le précédent.
 
+4. **Relevé bancaire** : exporter les transactions bancaires (6 à 12 mois, davantage pour
+   capter les échéances trimestrielles et annuelles) et les importer. L'application repère
+   les prélèvements qui reviennent (URSSAF, TVA, impôts, salaires, loyers, emprunts) et
+   estime pour chacun la prochaine date et le montant (moyenne des trois derniers).
+   Vous choisissez ensuite lesquels ajouter à l'échéancier. Si le fichier contient une
+   colonne de solde, le solde bancaire est mis à jour automatiquement.
+
+Les acomptes d'impôt sur les sociétés peuvent aussi être estimés à partir de l'IS du
+dernier exercice (rubrique « Charges récurrentes et engagements »).
+
 Formats acceptés : `.xlsx` et `.csv`. Les fichiers restent sur votre machine.
 
 ### Par l'API Pennylane (formule Essentiel ou supérieure)
@@ -63,12 +73,14 @@ Formats acceptés : `.xlsx` et `.csv`. Les fichiers restent sur votre machine.
   automatiquement de Pennylane : elles sont à saisir comme charges récurrentes.
 - Le connecteur API n'a pas encore été testé sur un compte réel.
 - L'import a été testé sur des fichiers d'exemple, pas encore sur un véritable export Pennylane.
-- En mode import, le solde bancaire n'est pas mis à jour tout seul : le ressaisir à chaque nouvel import.
+- En mode import, le solde bancaire n'est mis à jour que par l'import d'un relevé contenant une colonne de solde ; sinon, le ressaisir.
+- Les montants des charges variables (TVA, URSSAF) sont des estimations fondées sur l'historique, pas un calcul fiscal.
 
 ## Code
 
 - `lib/forecast.js` : moteur de prévision (testé : `npm test`)
 - `lib/tabular.js`, `lib/importer.js` : lecture et interprétation des exports (CSV, Excel)
+- `lib/recurring.js` : détection des charges régulières dans le relevé bancaire
 - `lib/pennylane.js` : client API Pennylane v2
 - `server.js` : serveur HTTP et stockage (`data/store.json`)
 - `public/` : interface

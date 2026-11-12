@@ -58,6 +58,7 @@ function render() {
   renderWindows(f);
   renderSchedule(f);
   renderPlanned();
+  renderSuggestions();
   const form = $('#settings-form');
   if (!form.contains(document.activeElement)) for (const [k, v] of Object.entries(settings)) if (form[k]) form[k].value = v;
 }
@@ -242,7 +243,7 @@ function renderPlanned() {
   $('#planned').innerHTML = `<thead><tr><th>Libellé</th><th>Fréquence</th><th>À partir du</th><th class="num">Montant</th><th></th></tr></thead><tbody>${items
     .map(
       (p) => `<tr><td>${esc(p.label)}${p.category ? `<div class="sub">${esc(p.category)}</div>` : ''}</td>
-      <td>${FREQ[p.frequency]}${p.committed ? ' <span class="tag">Engagement ferme</span>' : ''}</td>
+      <td>${FREQ[p.frequency]}${p.committed ? ' <span class="tag">Engagement ferme</span>' : ''}${p.estimated ? ' <span class="tag">Estimation</span>' : ''}</td>
       <td class="nowrap">${dShort.format(date(p.startDate))}${p.endDate ? `<div class="sub">jusqu'au ${dShort.format(date(p.endDate))}</div>` : ''}</td>
       <td class="num">${signed(p.type === 'recette' ? p.amount : -p.amount)}</td>
       <td class="num"><button class="btn link" data-del="${esc(p.id)}" aria-label="Supprimer ${esc(p.label)}">Supprimer</button></td></tr>`,
@@ -253,12 +254,15 @@ function renderPlanned() {
 function renderSources(sync) {
   const stamp = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   $('#src-balance').textContent = sync.balance ? `${eur2.format(sync.balance.amount)} · saisi le ${stamp(sync.balance.at)}` : 'Non renseigné';
+  if (sync.balance?.asOf) $('#src-balance').textContent = `${eur2.format(sync.balance.amount)} · d'après le relevé au ${dShort.format(date(sync.balance.asOf))}`;
   for (const kind of ['payables', 'receivables']) {
     const imp = sync.imports[kind];
     $(`#src-${kind}`).textContent = imp
       ? `${imp.count} facture(s) non soldée(s), ${eur2.format(imp.total)} · ${imp.filename} · importé le ${stamp(imp.at)}`
       : 'Aucun fichier importé';
   }
+  const tx = sync.imports.transactions;
+  if (tx) $('#src-transactions').textContent = `${tx.count} opération(s) du ${dShort.format(date(tx.from))} au ${dShort.format(date(tx.to))} · ${tx.found} charge(s) régulière(s) repérée(s) · ${tx.filename}`;
 }
 
 // ---------- Import de fichiers ----------
@@ -278,6 +282,44 @@ function currentMapping() {
   return mapping;
 }
 
+const CADENCE = { weekly: 'Chaque semaine', monthly: 'Chaque mois', quarterly: 'Chaque trimestre', yearly: 'Chaque année' };
+const estimate = (g) =>
+  `${eur2.format(g.amount)}<div class="sub">${g.variable ? `variable, de ${eur0.format(g.min)} à ${eur0.format(g.max)}` : 'montant stable'}</div>`;
+
+function suggestionRows(list, withCheck) {
+  return list
+    .map(
+      (g) => `<tr>${withCheck ? `<td class="check"><input type="checkbox" value="${esc(g.key)}"${g.recommended ? ' checked' : ''} aria-label="Ajouter ${esc(g.label)}"></td>` : ''}
+        <td>${esc(g.label)}<div class="sub">${esc(g.category)}</div></td>
+        <td>${CADENCE[g.frequency]}<div class="sub">${g.frequency === 'weekly' ? '' : `vers le ${g.day} · `}vu ${g.count} fois</div></td>
+        ${withCheck ? `<td class="nowrap">${dShort.format(date(g.nextDate))}</td>` : ''}
+        <td class="num">${estimate(g)}</td></tr>`,
+    )
+    .join('');
+}
+
+function renderSuggestions() {
+  const list = state.suggestions || [];
+  $('#suggestions').innerHTML = list.length
+    ? `<div class="suggest"><h3>Charges régulières repérées dans votre relevé bancaire</h3>
+      <p class="muted">Date et montant estimés d'après les prélèvements passés. Les charges sans facture (sociales, fiscales, salaires, loyers, emprunts) sont cochées ; les autres sont souvent déjà comptées via une facture fournisseur.</p>
+      <div class="table-wrap"><table><thead><tr><th></th><th>Bénéficiaire</th><th>Cadence</th><th>Prochain prélèvement</th><th class="num">Montant estimé</th></tr></thead>
+      <tbody>${suggestionRows(list, true)}</tbody></table></div>
+      <div class="actions"><span class="muted">Une fois ajoutées, elles entrent dans l'échéancier et le solde projeté.</span><button class="btn primary" id="accept-suggestions">Ajouter la sélection</button></div></div>`
+    : '';
+}
+
+function renderTxPreview(p) {
+  $('#import-title').textContent = 'Import du relevé bancaire';
+  const s = p.stats;
+  $('#import-summary').innerHTML = `<p class="recap"><b>${s.rows}</b> opération(s) lue(s)${s.from ? ` du ${dShort.format(date(s.from))} au ${dShort.format(date(s.to))}` : ''}
+      · <b>${p.found}</b> charge(s) régulière(s) repérée(s)${p.balance ? ` · solde au ${dShort.format(date(p.balance.date))} : <b>${eur2.format(p.balance.amount)}</b>` : ''}</p>
+    ${p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('')}
+    ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Bénéficiaire</th><th>Cadence</th><th class="num">Montant estimé</th></tr></thead><tbody>${suggestionRows(p.sample, false)}</tbody></table></div>
+      <p class="sub">${p.found > p.sample.length ? `Les ${p.sample.length} premières sur ${p.found}. ` : ''}Vous choisirez ensuite lesquelles ajouter.</p>` : ''}`;
+  $('#import-confirm').disabled = !s.rows;
+}
+
 function renderPreview(p) {
   const isPay = pending.kind === 'payables';
   $('#import-title').textContent = isPay ? 'Import des factures fournisseurs' : 'Import des factures clients';
@@ -290,6 +332,7 @@ function renderPreview(p) {
       </select></label>`,
     )
     .join('');
+  if (pending.kind === 'transactions') return renderTxPreview(p);
   const s = p.stats;
   $('#import-summary').innerHTML = `<p class="recap"><b>${s.open}</b> facture(s) non soldée(s) pour <b>${eur2.format(s.total)}</b>
       · ${s.settled} déjà soldée(s) ignorée(s) · ${s.rows} ligne(s) de facture lue(s)</p>
@@ -338,6 +381,31 @@ $('#import-form').addEventListener('submit', async (ev) => {
 $('#balance-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   await run(() => api('PUT', '/api/balance', { amount: ev.target.amount.value }));
+  ev.target.reset();
+});
+
+$('#suggestions').addEventListener('click', (ev) => {
+  if (ev.target.id !== 'accept-suggestions') return;
+  const keys = [...$('#suggestions').querySelectorAll('input:checked')].map((i) => i.value);
+  if (keys.length) run(() => api('POST', '/api/suggestions/accept', { keys }));
+});
+
+$('#is-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const total = Number(ev.target.amount.value);
+  if (total < 3000) {
+    $('#is-msg').textContent = "IS inférieur à 3 000 € : pas d'acompte, le solde est payé en une fois après la clôture.";
+    return;
+  }
+  // Prochaine échéance parmi les 15 mars / juin / septembre / décembre
+  const now = new Date();
+  let y = now.getUTCFullYear();
+  let m = [3, 6, 9, 12].find((q) => Date.UTC(y, q - 1, 15) >= Date.UTC(y, now.getUTCMonth(), now.getUTCDate()));
+  if (!m) { m = 3; y++; }
+  const startDate = `${y}-${String(m).padStart(2, '0')}-15`;
+  const amount = Math.round(total / 4);
+  await run(() => api('POST', '/api/planned', { label: "Acompte d'IS (estimation)", category: 'Impôts et taxes', type: 'depense', amount, frequency: 'quarterly', startDate }));
+  $('#is-msg').textContent = `Acomptes de ${eur0.format(amount)} ajoutés, le prochain le ${dShort.format(date(startDate))}.`;
   ev.target.reset();
 });
 

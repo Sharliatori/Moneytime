@@ -8,7 +8,9 @@ import { buildForecast, DEFAULT_SETTINGS, addDays, toIso } from './lib/forecast.
 import { fetchPennylane } from './lib/pennylane.js';
 import { demoData, demoPlanned } from './lib/demo.js';
 import { readTable } from './lib/tabular.js';
-import { detect, convert, FIELDS } from './lib/importer.js';
+import { detect, convert, FIELDS, detectTransactions, convertTransactions, TX_FIELDS } from './lib/importer.js';
+import { detectRecurring } from './lib/recurring.js';
+import { occurrences } from './lib/forecast.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STORE = path.join(ROOT, 'data', 'store.json');
@@ -58,7 +60,8 @@ function leaveDemo(store) {
 
 /** Lit un fichier envoyé par le navigateur et le convertit en factures. */
 function parseImport(b) {
-  if (!['payables', 'receivables'].includes(b.kind)) throw bad('Type de fichier inconnu');
+  const isTx = b.kind === 'transactions';
+  if (!isTx && !['payables', 'receivables'].includes(b.kind)) throw bad('Type de fichier inconnu');
   let rows;
   try {
     rows = readTable(String(b.filename || ''), Buffer.from(String(b.data || ''), 'base64'));
@@ -66,10 +69,11 @@ function parseImport(b) {
     throw bad(err.message);
   }
   if (rows.length < 2) throw bad('Fichier vide ou illisible.');
-  const found = detect(rows);
+  const fields = isTx ? TX_FIELDS : FIELDS;
+  const found = isTx ? detectTransactions(rows) : detect(rows);
   const mapping = { ...found.mapping };
   if (b.mapping && typeof b.mapping === 'object') {
-    for (const { key } of FIELDS) {
+    for (const { key } of fields) {
       const i = Number(b.mapping[key]);
       if (b.mapping[key] === '' || b.mapping[key] == null || i < 0) delete mapping[key];
       else if (Number.isInteger(i) && i < found.headers.length) mapping[key] = i;
@@ -77,11 +81,22 @@ function parseImport(b) {
   }
   let result;
   try {
-    result = convert(rows, found.headerIndex, mapping, b.kind);
+    result = isTx ? convertTransactions(rows, found.headerIndex, mapping) : convert(rows, found.headerIndex, mapping, b.kind);
+    if (isTx) result.items = detectRecurring(result.transactions);
   } catch (err) {
-    result = { items: [], stats: { rows: 0, open: 0, settled: 0, skipped: 0, total: 0 }, warnings: [err.message] };
+    result = { items: [], stats: { rows: 0, open: 0, settled: 0, skipped: 0, total: 0, debits: 0 }, warnings: [err.message] };
   }
-  return { headers: found.headers, mapping, fields: FIELDS, ...result };
+  delete result.transactions;
+  return { headers: found.headers, mapping, fields, ...result };
+}
+
+/** Charges détectées dans le relevé et pas encore ajoutées, avec leur prochaine date. */
+function pendingSuggestions(store) {
+  const known = new Set(store.planned.map((p) => p.key).filter(Boolean));
+  const from = today();
+  return (store.suggestions || [])
+    .filter((sug) => !known.has(sug.key))
+    .map((sug) => ({ ...sug, nextDate: occurrences(sug, from, addDays(from, 800))[0] || sug.startDate }));
 }
 
 function state(store) {
@@ -99,6 +114,7 @@ function state(store) {
     },
     settings: { ...DEFAULT_SETTINGS, ...store.settings },
     planned: store.planned,
+    suggestions: pendingSuggestions(store),
     forecast: buildForecast({ ...cache, planned: store.planned, settings: store.settings, today: today() }),
   };
 }
@@ -178,19 +194,37 @@ async function handle(req, res) {
       return json(res, 200, state(await loadStore()));
     }
     if (route === 'POST /api/import/preview') {
-      const { items, ...preview } = parseImport(await readBody(req, 3e7));
-      return json(res, 200, { ...preview, sample: items.slice(0, 5) });
+      const body = await readBody(req, 3e7);
+      const { items, ...preview } = parseImport(body);
+      return json(res, 200, { ...preview, found: items.length, sample: items.slice(0, body.kind === 'transactions' ? 8 : 5) });
     }
     if (route === 'POST /api/import') {
       const body = await readBody(req, 3e7);
-      const { items, stats } = parseImport(body);
-      if (!stats.rows) throw bad('Aucune facture reconnue dans ce fichier.');
+      const { items, stats, balance } = parseImport(body);
+      if (!stats.rows) throw bad('Aucune ligne reconnue dans ce fichier.');
       leaveDemo(store);
-      store.cache[body.kind] = items;
-      store.cache.imports = {
-        ...store.cache.imports,
-        [body.kind]: { filename: String(body.filename || '').slice(0, 200), at: new Date().toISOString(), count: stats.open, total: stats.total },
-      };
+      const meta = { filename: String(body.filename || '').slice(0, 200), at: new Date().toISOString() };
+      if (body.kind === 'transactions') {
+        store.suggestions = items;
+        if (balance) store.balance = { amount: balance.amount, at: new Date().toISOString(), asOf: balance.date };
+        store.cache.imports = { ...store.cache.imports, transactions: { ...meta, count: stats.rows, from: stats.from, to: stats.to, found: items.length } };
+      } else {
+        store.cache[body.kind] = items;
+        store.cache.imports = { ...store.cache.imports, [body.kind]: { ...meta, count: stats.open, total: stats.total } };
+      }
+      await saveStore(store);
+      return json(res, 200, state(store));
+    }
+    if (route === 'POST /api/suggestions/accept') {
+      const keys = new Set((await readBody(req)).keys || []);
+      const known = new Set(store.planned.map((p) => p.key).filter(Boolean));
+      for (const sug of store.suggestions || []) {
+        if (!keys.has(sug.key) || known.has(sug.key)) continue;
+        store.planned.push({
+          id: randomUUID(), key: sug.key, label: sug.label, category: sug.category, type: 'depense', amount: sug.amount,
+          frequency: sug.frequency, startDate: sug.startDate, endDate: null, committed: false, estimated: true,
+        });
+      }
       await saveStore(store);
       return json(res, 200, state(store));
     }
