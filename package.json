@@ -1,0 +1,12 @@
+{
+  "name": "tresorerie",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Suivi des dépenses, échéancier et prévision de trésorerie connecté à Pennylane",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trésorerie</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Trésorerie</h1>
+    <p id="sync-info" class="muted">Chargement…</p>
+  </div>
+  <button id="sync-btn" class="btn">Synchroniser Pennylane</button>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<main>
+  <section class="tiles" id="tiles"></section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Solde bancaire projeté</h2>
+        <p class="muted" id="chart-sub"></p>
+      </div>
+    </div>
+    <div id="chart" class="chart"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Montant disponible à engager</h2>
+      <p class="muted">Ce que vous pouvez dépenser aujourd'hui sans que le solde projeté passe sous votre réserve de sécurité, selon la période considérée.</p>
+    </div>
+    <div class="table-wrap"><table id="windows"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head row">
+      <h2>Échéancier</h2>
+      <div class="filters" id="filters" role="group" aria-label="Filtrer l'échéancier">
+        <button data-f="all" class="chip on">Tout</button>
+        <button data-f="out" class="chip">Décaissements</button>
+        <button data-f="in" class="chip">Encaissements</button>
+        <button data-f="late" class="chip">En retard</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table id="schedule"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Charges récurrentes et engagements</h2>
+      <p class="muted">Ce qui n'apparaît pas encore comme facture dans Pennylane : salaires, charges sociales, TVA, loyers, emprunts, devis signés, dépenses envisagées.</p>
+    </div>
+    <form id="planned-form" class="form">
+      <label>Libellé<input name="label" required maxlength="120" placeholder="Salaires nets"></label>
+      <label>Catégorie<input name="category" maxlength="60" placeholder="Paie"></label>
+      <label>Sens<select name="type"><option value="depense">Dépense</option><option value="recette">Recette</option></select></label>
+      <label>Montant TTC (€)<input name="amount" type="number" min="0.01" step="0.01" required></label>
+      <label>Fréquence<select name="frequency">
+        <option value="once">Ponctuel</option><option value="weekly">Hebdomadaire</option>
+        <option value="monthly" selected>Mensuel</option><option value="quarterly">Trimestriel</option><option value="yearly">Annuel</option>
+      </select></label>
+      <label>Date ou 1re échéance<input name="startDate" type="date" required></label>
+      <label>Fin (optionnel)<input name="endDate" type="date"></label>
+      <label class="check"><input name="committed" type="checkbox"> Engagement ferme (devis signé)</label>
+      <button class="btn primary" type="submit">Ajouter</button>
+    </form>
+    <div class="table-wrap"><table id="planned"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Hypothèses</h2></div>
+    <form id="settings-form" class="form">
+      <label>Horizon de prévision (jours)<input name="horizonDays" type="number" min="7" max="365" required></label>
+      <label>Réserve de sécurité (€)<input name="safetyReserve" type="number" min="0" step="100" required></label>
+      <label>Encaissements clients pris en compte (%)<input name="receivableWeight" type="number" min="0" max="100" required></label>
+      <label>Factures clients en retard : encaissement supposé sous (jours)<input name="overdueReceivableDelayDays" type="number" min="0" max="180" required></label>
+      <button class="btn primary" type="submit">Enregistrer</button>
+    </form>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
