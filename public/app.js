@@ -44,12 +44,15 @@ function render() {
   const when = sync.syncedAt ? new Date(sync.syncedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   $('#sync-info').textContent =
     sync.source === 'pennylane' ? `Données Pennylane · synchronisées le ${when}` : `Données de démonstration · ${when}`;
-  $('#sync-btn').textContent = sync.tokenConfigured ? 'Synchroniser Pennylane' : 'Régénérer la démo';
+  $('#sync-btn').hidden = !sync.tokenConfigured;
+  $('#data-card').hidden = sync.source === 'pennylane';
+  if (sync.source === 'import') $('#sync-info').textContent = 'Données importées depuis vos fichiers';
   banner(
-    sync.tokenConfigured
-      ? ''
-      : 'Mode démonstration : aucun jeton Pennylane configuré. Renseignez <code>PENNYLANE_API_TOKEN</code> dans le fichier <code>.env</code> puis relancez l\'application pour voir vos vraies données.',
+    sync.source === 'demo'
+      ? 'Mode démonstration : les chiffres ci-dessous sont fictifs. Saisissez votre solde bancaire ou importez un export Pennylane pour passer à vos vraies données.'
+      : '',
   );
+  renderSources(sync);
   renderTiles(f, settings);
   renderChart(f, settings);
   renderWindows(f);
@@ -246,6 +249,97 @@ function renderPlanned() {
     )
     .join('')}</tbody>`;
 }
+
+function renderSources(sync) {
+  const stamp = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  $('#src-balance').textContent = sync.balance ? `${eur2.format(sync.balance.amount)} · saisi le ${stamp(sync.balance.at)}` : 'Non renseigné';
+  for (const kind of ['payables', 'receivables']) {
+    const imp = sync.imports[kind];
+    $(`#src-${kind}`).textContent = imp
+      ? `${imp.count} facture(s) non soldée(s), ${eur2.format(imp.total)} · ${imp.filename} · importé le ${stamp(imp.at)}`
+      : 'Aucun fichier importé';
+  }
+}
+
+// ---------- Import de fichiers ----------
+
+let pending = null; // { kind, filename, data }
+
+async function toBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function currentMapping() {
+  const mapping = {};
+  for (const sel of $('#import-mapping').querySelectorAll('select')) mapping[sel.name] = sel.value;
+  return mapping;
+}
+
+function renderPreview(p) {
+  const isPay = pending.kind === 'payables';
+  $('#import-title').textContent = isPay ? 'Import des factures fournisseurs' : 'Import des factures clients';
+  $('#import-file').textContent = pending.filename;
+  $('#import-mapping').innerHTML = p.fields
+    .map(
+      (f) => `<label>${esc(f.label)}${f.required ? ' *' : ''}<select name="${f.key}">
+        <option value="">— aucune —</option>
+        ${p.headers.map((h, i) => `<option value="${i}"${p.mapping[f.key] === i ? ' selected' : ''}>${esc(h)}</option>`).join('')}
+      </select></label>`,
+    )
+    .join('');
+  const s = p.stats;
+  $('#import-summary').innerHTML = `<p class="recap"><b>${s.open}</b> facture(s) non soldée(s) pour <b>${eur2.format(s.total)}</b>
+      · ${s.settled} déjà soldée(s) ignorée(s) · ${s.rows} ligne(s) de facture lue(s)</p>
+    ${p.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join('')}
+    ${p.sample.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Libellé</th><th>Date</th><th>Échéance</th><th class="num">${isPay ? 'Reste à payer' : 'Reste à encaisser'}</th></tr></thead><tbody>${p.sample
+      .map(
+        (it) => `<tr><td>${esc(it.counterparty) || '—'}</td><td>${esc(it.label)}</td>
+          <td class="nowrap">${it.date ? dShort.format(date(it.date)) : '—'}</td><td class="nowrap">${it.deadline ? dShort.format(date(it.deadline)) : '—'}</td>
+          <td class="num">${eur2.format(it.remaining)}</td></tr>`,
+      )
+      .join('')}</tbody></table></div><p class="sub">Aperçu des ${p.sample.length} premières factures retenues.</p>` : ''}`;
+  $('#import-confirm').disabled = !s.rows;
+}
+
+async function preview(mapping) {
+  try {
+    renderPreview(await api('POST', '/api/import/preview', { ...pending, mapping }));
+    if (!$('#import-dialog').open) $('#import-dialog').showModal();
+  } catch (err) {
+    $('#import-dialog').close();
+    banner(esc(err.message), true);
+  }
+}
+
+document.addEventListener('change', async (ev) => {
+  const input = ev.target;
+  if (input.type === 'file' && input.dataset.kind && input.files[0]) {
+    const file = input.files[0];
+    pending = { kind: input.dataset.kind, filename: file.name, data: await toBase64(file) };
+    input.value = '';
+    await preview();
+  } else if (input.closest?.('#import-mapping')) {
+    await preview(currentMapping());
+  }
+});
+
+$('#import-cancel').addEventListener('click', () => $('#import-dialog').close());
+
+$('#import-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const body = { ...pending, mapping: currentMapping() };
+  $('#import-dialog').close();
+  await run(() => api('POST', '/api/import', body));
+});
+
+$('#balance-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  await run(() => api('PUT', '/api/balance', { amount: ev.target.amount.value }));
+  ev.target.reset();
+});
 
 // ---------- Événements ----------
 

@@ -28,14 +28,26 @@ npm start
 
 Puis ouvrir http://localhost:3000. Sans jeton, l'application affiche des données de démonstration.
 
-## Connexion à Pennylane
+## Alimenter l'application
 
-1. Dans Pennylane : Paramètres → Connectivité → Développeurs → générer un jeton API.
-2. Droits en lecture seule suffisants : factures fournisseurs, factures clients,
-   comptes bancaires, fournisseurs, clients.
-3. Coller le jeton dans `.env` (`PENNYLANE_API_TOKEN=...`) et relancer.
+### Par import de fichiers (toutes formules Pennylane)
 
-Le jeton reste sur votre machine ; l'application ne fait que lire dans Pennylane.
+Dans la carte « Vos données » en haut de l'écran :
+
+1. **Solde bancaire actuel** : saisir le solde du jour.
+2. **Factures fournisseurs** : exporter la liste depuis Pennylane (Excel ou CSV) et l'importer.
+3. **Factures clients** : même chose.
+
+L'application repère les colonnes (tiers, date, échéance, montant TTC, reste à payer,
+statut) et affiche un aperçu à valider ; les colonnes se corrigent à la main si besoin.
+Les factures déjà payées sont ignorées. Un nouvel import remplace le précédent.
+
+Formats acceptés : `.xlsx` et `.csv`. Les fichiers restent sur votre machine.
+
+### Par l'API Pennylane (formule Essentiel ou supérieure)
+
+1. Dans Pennylane : Paramètres → Connectivité → Développeurs → générer un jeton API en lecture seule.
+2. Coller le jeton dans `.env` (`PENNYLANE_API_TOKEN=...`) et relancer.
 
 ## Hypothèses de calcul (modifiables dans l'écran « Hypothèses »)
 
@@ -49,11 +61,14 @@ Le jeton reste sur votre machine ; l'application ne fait que lire dans Pennylane
 - Pas d'authentification : le serveur n'écoute que sur `127.0.0.1`. Ne pas l'exposer tel quel.
 - Les charges hors factures (paie, charges sociales, TVA) ne sont pas déduites
   automatiquement de Pennylane : elles sont à saisir comme charges récurrentes.
-- Le connecteur Pennylane n'a pas encore été testé sur un compte réel.
+- Le connecteur API n'a pas encore été testé sur un compte réel.
+- L'import a été testé sur des fichiers d'exemple, pas encore sur un véritable export Pennylane.
+- En mode import, le solde bancaire n'est pas mis à jour tout seul : le ressaisir à chaque nouvel import.
 
 ## Code
 
 - `lib/forecast.js` : moteur de prévision (testé : `npm test`)
+- `lib/tabular.js`, `lib/importer.js` : lecture et interprétation des exports (CSV, Excel)
 - `lib/pennylane.js` : client API Pennylane v2
 - `server.js` : serveur HTTP et stockage (`data/store.json`)
 - `public/` : interface

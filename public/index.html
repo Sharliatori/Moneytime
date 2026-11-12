@@ -18,6 +18,33 @@
 <div id="banner" class="banner" hidden></div>
 
 <main>
+  <section class="card" id="data-card">
+    <div class="card-head">
+      <h2>Vos données</h2>
+      <p class="muted">Exportez depuis Pennylane la liste de vos factures (Excel ou CSV) et déposez-la ici. Réimportez un fichier à jour aussi souvent que nécessaire : il remplace le précédent.</p>
+    </div>
+    <div class="sources">
+      <div class="source">
+        <h3>Solde bancaire actuel</h3>
+        <p class="muted" id="src-balance">Non renseigné</p>
+        <form id="balance-form" class="inline">
+          <input name="amount" type="number" step="0.01" required placeholder="Montant en €" aria-label="Solde bancaire actuel en euros">
+          <button class="btn" type="submit">Mettre à jour</button>
+        </form>
+      </div>
+      <div class="source">
+        <h3>Factures fournisseurs</h3>
+        <p class="muted" id="src-payables">Aucun fichier importé</p>
+        <label class="btn file">Importer un fichier<input type="file" data-kind="payables" accept=".csv,.xlsx,.txt"></label>
+      </div>
+      <div class="source">
+        <h3>Factures clients</h3>
+        <p class="muted" id="src-receivables">Aucun fichier importé</p>
+        <label class="btn file">Importer un fichier<input type="file" data-kind="receivables" accept=".csv,.xlsx,.txt"></label>
+      </div>
+    </div>
+  </section>
+
   <section class="tiles" id="tiles"></section>
 
   <section class="card">
@@ -84,6 +111,20 @@
     </form>
   </section>
 </main>
+
+<dialog id="import-dialog">
+  <form method="dialog" id="import-form">
+    <h2 id="import-title">Import</h2>
+    <p class="muted" id="import-file"></p>
+    <p class="muted">Vérifiez que chaque information correspond à la bonne colonne de votre fichier.</p>
+    <div class="form" id="import-mapping"></div>
+    <div id="import-summary"></div>
+    <div class="actions">
+      <button class="btn" type="button" id="import-cancel">Annuler</button>
+      <button class="btn primary" type="submit" id="import-confirm">Importer</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="tooltip" class="tooltip" hidden></div>
 <script type="module" src="/app.js"></script>
